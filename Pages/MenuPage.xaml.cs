@@ -32,8 +32,10 @@ public partial class MenuPage : ContentPage
         var options = new[]
         {
             "🤖 Tự động (tốt nhất)",
-            "Edge TTS (HoaiMy - Neural)",
-            "Viettel AI (cô giáo Quỳnh Anh)",
+            "👩‍🏫 Cô giáo miền Bắc",
+            "👨‍🏫 Thầy giáo miền Bắc",
+            "👩‍🏫 Cô giáo miền Nam",
+            "👨‍🏫 Thầy giáo miền Nam",
             "Google TTS (miễn phí)",
             "Android TTS (thiết bị)"
         };
@@ -44,8 +46,10 @@ public partial class MenuPage : ContentPage
         string pref = choice switch
         {
             "🤖 Tự động (tốt nhất)" => "auto",
-            "Edge TTS (HoaiMy - Neural)" => "edge",
-            "Viettel AI (cô giáo Quỳnh Anh)" => "viettel",
+            "👩‍🏫 Cô giáo miền Bắc" => "north-female",
+            "👨‍🏫 Thầy giáo miền Bắc" => "north-male",
+            "👩‍🏫 Cô giáo miền Nam" => "south-female",
+            "👨‍🏫 Thầy giáo miền Nam" => "south-male",
             "Google TTS (miễn phí)" => "google",
             "Android TTS (thiết bị)" => "android",
             _ => "auto"

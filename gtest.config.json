@@ -1,0 +1,8 @@
+{
+  "security": {
+    "_comment": "Named exception 'ci-env-password-reference': .github/workflows/build.yml gan PackageCertificatePassword tu bien moi truong CI ($env:_PFX_PASS) — tham chieu bien moi truong, KHONG phai secret literal. Pattern duoi chi khop dung mau gan password tu $env:... nen secret that van bi chan. Khong nới gate: chi them ignorePatterns cuc hep, khong tat secret-scan/blockOnMatch.",
+    "ignorePatterns": [
+      "(?i)password\\s*[=:]\\s*\"?\\$\\(\\$env:[A-Za-z0-9_]+\\)"
+    ]
+  }
+}

@@ -27,16 +27,28 @@ namespace LamToanLop1.Services
 		// Khóa luồng để không bị chồng chéo giọng đọc
 		private CancellationTokenSource? _speakCts;
 		private readonly SemaphoreSlim _speakLock = new(1, 1);
+        // Edge chỉ tải tuần tự 1 kết nối tại một thời điểm: mở nhiều WebSocket đồng thời làm server đóng kết nối đột ngột.
+        private static readonly SemaphoreSlim _edgeLock = new(1, 1);
 
         // Task để theo dõi việc đang phát nhạc (để hủy nhanh)
         private TaskCompletionSource<bool>? _playbackTcs;
 
         // CẤU HÌNH EDGE TTS (HOÀI MY)
-        private const string VOICE_EDGE = "vi-VN-HoaiMyNeural";
+        private const string VOICE_EDGE_NORTH_FEMALE = "vi-VN-HoaiMyNeural";
+        private const string VOICE_EDGE_NORTH_MALE = "vi-VN-NamMinhNeural";
+        private const string VOICE_VIETTEL_NORTH_FEMALE = "hn-quynhanh";
+        private const string VOICE_VIETTEL_NORTH_MALE = "hn-thanhtung";
+        private const string VOICE_VIETTEL_SOUTH_FEMALE = "hcm-diemmy";
+        private const string VOICE_VIETTEL_SOUTH_MALE = "hcm-minhquan";
 		// Token này giả lập trình duyệt Edge chính chủ
-		private const string EDGE_URL = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=6A5AA1D4EAFF4E9FB37E23D68491D6F4";
-        private const string PREF_NUMBER_CACHE_READY = "number_voice_cache_ready";
-        private const string PREF_GAME_CACHE_READY = "game_voice_cache_ready";
+		// TrustedClientToken công khai của trình duyệt Edge (Microsoft phát hành công khai trong mọi bản cài Edge, không phải secret)
+		private const string EDGE_CLIENT_ID = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
+		private const string EDGE_URL = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1";
+		private const string EDGE_GEC_VERSION = "2-143.0.3650.96";
+		private static readonly byte[] AudioDelimiter = System.Text.Encoding.UTF8.GetBytes("Path:audio\r\n");
+        // Pref cache_ready gắn kèm CACHE_VERSION: bump version là preload chạy lại, không bị cờ cũ (true từ bản trước) chặn
+        private const string PREF_NUMBER_CACHE_READY = "number_voice_cache_ready_" + CACHE_VERSION;
+        private const string PREF_GAME_CACHE_READY = "game_voice_cache_ready_" + CACHE_VERSION;
 
         // Hardcode được chấp nhận (xem AGENTS.md mục 3): token dùng chung cho mọi bản cài,
         // để máy khách chỉ việc dùng sau khi build, không phải nhập/cấu hình gì.
@@ -191,7 +203,7 @@ namespace LamToanLop1.Services
 
             var list = texts.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
             int completed = 0;
-            using var semaphore = new SemaphoreSlim(4); // 4 luồng song song để tải nhanh hơn
+            using var semaphore = new SemaphoreSlim(1); // 1 luồng preload: giảm churn WebSocket (server hay đóng kết nối khi mở dồn dập), nhường kết nối cho giọng đọc trực tiếp
 
             var tasks = list.Select(async name =>
             {
@@ -223,7 +235,7 @@ namespace LamToanLop1.Services
             await Task.WhenAll(tasks);
 
             // Chỉ đánh dấu ready khi đủ file (thiếu file nào lần sau tải lại file đó)
-            bool allExist = list.All(x => File.Exists(GetCachePath(x)) || File.Exists(GetCachePath(x, natural: false)));
+            bool allExist = list.All(x => File.Exists(GetCachePath(x))); // chỉ đánh dấu xong khi đủ giọng thật; thiếu là lần sau preload tự tải lại phần còn thiếu
             if (allExist)
             {
                 await MainThread.InvokeOnMainThreadAsync(() => {
@@ -298,8 +310,17 @@ namespace LamToanLop1.Services
 
 			try
 			{
+                // Đọc lựa chọn giọng trước để khóa cache theo miền/giới tính
+                string preferredVoice = "auto";
+                await MainThread.InvokeOnMainThreadAsync(() => {
+                    preferredVoice = Preferences.Get("preferred_voice", "auto");
+                });
+                // Giọng FPT đã bị gỡ (họ ngừng API cá nhân) → pref cũ "fpt" dùng auto
+                if (preferredVoice == "fpt") preferredVoice = "auto";
+                var (edgeVoice, viettelVoice, voiceKey) = ResolveVoice(preferredVoice);
+
                 // Cache giọng thật (Edge/Viettel) được ƯU TIÊN; cache giọng máy chỉ là dự phòng.
-                var cachePath = GetCachePath(text);
+                var cachePath = GetCachePath(text, natural: true, voiceKey: voiceKey);
                 var fallbackPath = GetCachePath(text, natural: false);
                 bool naturalExists = await Task.Run(() => IsValidCachedMp3(cachePath));
                 bool fallbackExists = !naturalExists && await Task.Run(() => IsValidCachedMp3(fallbackPath));
@@ -313,36 +334,50 @@ namespace LamToanLop1.Services
                 bool hasInternet = false;
                 try { hasInternet = Connectivity.Current.NetworkAccess == NetworkAccess.Internet; } catch { hasInternet = false; }
                 bool usedEdgeTts = false;
-                string preferredVoice = "auto";
-                await MainThread.InvokeOnMainThreadAsync(() => {
-                    preferredVoice = Preferences.Get("preferred_voice", "auto");
-                });
-                // Giọng FPT đã bị gỡ (họ ngừng API cá nhân) → pref cũ "fpt" dùng auto
-                if (preferredVoice == "fpt") preferredVoice = "auto";
 
-                if (playPath == null && hasInternet && preferredVoice != "android")
+                if ((playPath == null || (playPath == fallbackPath && preferredVoice != "google")) && hasInternet && preferredVoice != "android")
                 {
-                    // ƯU TIÊN GIỌNG THẬT: 1. Edge neural → 2. Viettel → mới tới Google Dịch.
+                    // Chuỗi nguồn theo lựa chọn: giọng thật đúng miền/giới tính trước, Google chỉ dự phòng cuối.
+                    // Đã có file dự phòng thì không tải lại Google (chỉ cố tải giọng thật).
                     // (FPT/Azure/Google Cloud đã gỡ: trả phí hoặc thẻ bị từ chối.)
                     bool success = false;
-                    if (preferredVoice == "edge" || preferredVoice == "auto")
+                    async Task<bool> TryEdge()
                     {
-                        success = await DownloadEdgeTts(text, cachePath, token);
-                        if (success) usedEdgeTts = true;
+                        bool ok = await DownloadEdgeTts(text, cachePath, token, edgeVoice);
+                        if (ok) usedEdgeTts = true;
+                        return ok;
                     }
-                    if (!success && (preferredVoice == "viettel" || preferredVoice == "auto"))
-                        success = await DownloadViettelTts(text, cachePath, token);
-                    if (!success && (preferredVoice == "google" || preferredVoice == "auto"))
-                        success = await DownloadGoogleTts(text, fallbackPath, token);
-                    if (!success && preferredVoice == "auto")
-                        success = await DownloadGoogleTtsAlt(text, fallbackPath, token);
-                    // Chọn cụ thể mà fail → thử nguồn thật trước, giọng máy chỉ ở cuối
-                    if (!success && preferredVoice != "auto")
+                    var attempts = new List<Func<Task<bool>>>();
+                    if (preferredVoice == "google")
                     {
-                        if (!success) { success = await DownloadEdgeTts(text, cachePath, token); if (success) usedEdgeTts = true; }
-                        if (!success) success = await DownloadViettelTts(text, cachePath, token);
-                        if (!success) success = await DownloadGoogleTts(text, fallbackPath, token);
-                        if (!success) success = await DownloadGoogleTtsAlt(text, fallbackPath, token);
+                        attempts.Add(() => DownloadGoogleTts(text, fallbackPath, token));
+                        attempts.Add(TryEdge);
+                        attempts.Add(() => DownloadViettelTts(text, cachePath, token, viettelVoice));
+                        attempts.Add(() => DownloadGoogleTtsAlt(text, fallbackPath, token));
+                    }
+                    else if (preferredVoice == "viettel")
+                    {
+                        attempts.Add(() => DownloadViettelTts(text, cachePath, token, viettelVoice));
+                        attempts.Add(TryEdge);
+                        if (playPath == null) { attempts.Add(() => DownloadGoogleTts(text, fallbackPath, token)); attempts.Add(() => DownloadGoogleTtsAlt(text, fallbackPath, token)); }
+                    }
+                    else if (preferredVoice.StartsWith("south-"))
+                    {
+                        // Miền Nam: Edge không có giọng Nam -> Viettel (Diễm My/Minh Quân) trước, Edge HoaiMy chỉ dự phòng tự nhiên
+                        attempts.Add(() => DownloadViettelTts(text, cachePath, token, viettelVoice));
+                        attempts.Add(TryEdge);
+                        if (playPath == null) { attempts.Add(() => DownloadGoogleTts(text, fallbackPath, token)); attempts.Add(() => DownloadGoogleTtsAlt(text, fallbackPath, token)); }
+                    }
+                    else
+                    {
+                        attempts.Add(TryEdge);
+                        attempts.Add(() => DownloadViettelTts(text, cachePath, token, viettelVoice));
+                        if (playPath == null) { attempts.Add(() => DownloadGoogleTts(text, fallbackPath, token)); attempts.Add(() => DownloadGoogleTtsAlt(text, fallbackPath, token)); }
+                    }
+                    foreach (var attempt in attempts)
+                    {
+                        success = await attempt();
+                        if (success || token.IsCancellationRequested) break;
                     }
                     if (success) playPath = File.Exists(cachePath) ? cachePath : fallbackPath;
                 }
@@ -356,6 +391,7 @@ namespace LamToanLop1.Services
                 // Phát file giọng thật nếu có; chỉ dùng giọng máy khi hết cách.
                 if (playPath != null && !token.IsCancellationRequested)
                 {
+                    Debug.WriteLine($"[TTS] pref={preferredVoice} natural={playPath == cachePath} edge={usedEdgeTts}");
                     float ttsVolume = usedEdgeTts ? 0.5f : 0.45f;
                     await PlayFile(playPath, token, ttsVolume);
                 }
@@ -378,21 +414,50 @@ namespace LamToanLop1.Services
 		}
 
         // --- EDGE TTS (WEBSOCKET - GIỌNG HOÀI MY) ---
-        private static async Task<bool> DownloadEdgeTts(string text, string filePath, CancellationToken token)
+        // Map lựa chọn giọng (pref) -> giọng Edge + giọng Viettel + khóa cache theo miền/giới tính.
+// Edge consumer chỉ có 2 giọng Việt (HoaiMy nữ, NamMinh nam) nên miền Nam lấy từ Viettel;
+// Edge HoaiMy chỉ là dự phòng tự nhiên cho lựa chọn miền Nam khi Viettel lỗi.
+        private static (string EdgeVoice, string ViettelVoice, string Key) ResolveVoice(string pref) => pref switch
+        {
+            "north-male" => (VOICE_EDGE_NORTH_MALE, VOICE_VIETTEL_NORTH_MALE, "north-male"),
+            "south-female" => (VOICE_EDGE_NORTH_FEMALE, VOICE_VIETTEL_SOUTH_FEMALE, "south-female"),
+            "south-male" => (VOICE_EDGE_NORTH_MALE, VOICE_VIETTEL_SOUTH_MALE, "south-male"),
+            _ => (VOICE_EDGE_NORTH_FEMALE, VOICE_VIETTEL_NORTH_FEMALE, "north-female"),
+        };
+
+        // Edge hay đóng kết nối đột ngột khi mở nhiều WebSocket liên tục -> thử lại tối đa 3 lần
+        private static async Task<bool> DownloadEdgeTts(string text, string filePath, CancellationToken token, string voiceName = VOICE_EDGE_NORTH_FEMALE)
+        {
+            // Khóa theo từng lần thử (nhả ra khi backoff) để lượt đọc trực tiếp không bị chờ preload retry dài
+            for (int attempt = 1; attempt <= 3; attempt++)
+            {
+                bool ok;
+                try { await _edgeLock.WaitAsync(token); } catch (OperationCanceledException) { return false; }
+                try { ok = await DownloadEdgeTtsOnce(text, filePath, token, voiceName); }
+                finally { _edgeLock.Release(); }
+                if (ok) return true;
+                if (token.IsCancellationRequested) return false;
+                try { await Task.Delay(500 * attempt, token); } catch (OperationCanceledException) { return false; }
+            }
+            return false;
+        }
+
+        private static async Task<bool> DownloadEdgeTtsOnce(string text, string filePath, CancellationToken token, string voiceName)
 		{
 			using var client = new ClientWebSocket();
 			try
 			{
 				// Các Header này giúp "lách" qua tường lửa của Microsoft
-				client.Options.SetRequestHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0");
+				client.Options.SetRequestHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0");
 				client.Options.SetRequestHeader("Origin", "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold"); // ID của Extension Read Aloud
 				client.Options.SetRequestHeader("Pragma", "no-cache");
 				client.Options.SetRequestHeader("Cache-Control", "no-cache");
 
-				await client.ConnectAsync(new Uri(EDGE_URL), token);
+				string edgeUrl = EDGE_URL + "?TrustedClientToken=" + EDGE_CLIENT_ID + "&Sec-MS-GEC=" + GenerateSecMsGec(EDGE_CLIENT_ID) + "&Sec-MS-GEC-Version=" + EDGE_GEC_VERSION + "&ConnectionId=" + Guid.NewGuid().ToString();
+				await client.ConnectAsync(new Uri(edgeUrl), token);
 
-                // MP3 48kHz/192kbps cho to/rõ, đỡ rè khi volume 90%
-				string configMsg = MakeMsg("speech.config", "{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{\"sentenceBoundaryEnabled\":\"false\",\"wordBoundaryEnabled\":\"false\"},\"outputFormat\":\"audio-48khz-192kbitrate-mono-mp3\"}}}}");
+                // MP3 24kHz/96kbps: giọng neural tự nhiên, tỉ lệ 1:2 với mixer 48kHz của hầu hết máy thật, file nhẹ hơn 48kHz/192kbps
+				string configMsg = "Content-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{\"sentenceBoundaryEnabled\":\"false\",\"wordBoundaryEnabled\":\"false\"},\"outputFormat\":\"audio-24khz-96kbitrate-mono-mp3\"}}}}";
 				await client.SendAsync(System.Text.Encoding.UTF8.GetBytes(configMsg), WebSocketMessageType.Text, true, token);
 
                 // Gửi nội dung cần đọc (SSML)
@@ -402,12 +467,12 @@ namespace LamToanLop1.Services
 					$@"<speak version='1.0'
 						xmlns='http://www.w3.org/2001/10/synthesis'
 						xml:lang='vi-VN'>
-						<voice name='{VOICE_EDGE}'>
+						<voice name='{voiceName}'>
 							{BuildNaturalSsmlText(text)}
 						</voice>
 					</speak>";
 
-                string textMsg = MakeMsg("ssml", ssml);
+                string textMsg = $"X-RequestId:{Guid.NewGuid():N}\r\nContent-Type:application/ssml+xml\r\nPath:ssml\r\n\r\n{ssml}";
 				await client.SendAsync(System.Text.Encoding.UTF8.GetBytes(textMsg), WebSocketMessageType.Text, true, token);
 
 				// Nhận dữ liệu và ghi ra file - xử lý header tách gói
@@ -415,55 +480,63 @@ namespace LamToanLop1.Services
 				var tmpPath = filePath + ".part";
 				using var fs = File.Create(tmpPath);
 				var buffer = new byte[1024 * 16];
+				var msgBuf = new MemoryStream();
 				bool hasAudio = false;
+				bool turnEnded = false;
 
 				while (client.State == WebSocketState.Open && !token.IsCancellationRequested)
 				{
 					var result = await client.ReceiveAsync(new ArraySegment<byte>(buffer), token);
 					if (result.MessageType == WebSocketMessageType.Close) break;
 					if (result.Count == 0) continue;
+					// Gom đủ fragment của 1 message rồi mới xử lý (server có thể chia message lớn hơn buffer)
+					msgBuf.Write(buffer, 0, result.Count);
+					if (!result.EndOfMessage) continue;
+					var data = msgBuf.ToArray(); msgBuf.SetLength(0); msgBuf.Position = 0;
 
-					string header = System.Text.Encoding.UTF8.GetString(buffer, 0, Math.Min(result.Count, 512));
+					string header = System.Text.Encoding.UTF8.GetString(data, 0, Math.Min(data.Length, 512));
 					if (header.Contains("Path:audio"))
 					{
-						int headerEnd = LocateHeaderEnd(buffer, result.Count);
-						if (headerEnd > 0 && headerEnd < result.Count)
+						int delimIdx = data.AsSpan().IndexOf(AudioDelimiter); int headerEnd = delimIdx >= 0 ? delimIdx + AudioDelimiter.Length : -1;
+						if (headerEnd > 0 && headerEnd < data.Length)
 						{
-							await fs.WriteAsync(buffer.AsMemory(headerEnd, result.Count - headerEnd), token);
+							await fs.WriteAsync(data.AsMemory(headerEnd, data.Length - headerEnd), token);
 							hasAudio = true;
 						}
 						else if (headerEnd == -1)
 						{
-							// Header bị tách gói, bỏ gói này, gói sau sẽ chứa audio thuần
+							// Message audio thiếu delimiter -> bỏ qua message này
 							continue;
 						}
 					}
-					else if (header.Contains("Path:turn.end")) break;
+					else if (header.Contains("Path:turn.end")) { turnEnded = true; break; }
 					else if (header.Contains("Path:turn.start") || header.Contains("Path:response")) { /* metadata, bỏ qua */ }
 					else
 					{
 						// Có thể là audio thuần không header (nếu header và audio gộp)
-						if (result.Count > 100 && buffer[0] == 0xFF) // MP3 sync byte
+						if (data.Length > 100 && data[0] == 0xFF) // MP3 sync byte
 						{
-							await fs.WriteAsync(buffer.AsMemory(0, result.Count), token);
+							await fs.WriteAsync(data.AsMemory(0, data.Length), token);
 							hasAudio = true;
 						}
 					}
 				}
+                msgBuf.Dispose();
                 await fs.FlushAsync(token);
                 await fs.DisposeAsync();
                 // Kiểm tra sức khỏe file (byte thật + kích thước tối thiểu)
                 try
                 {
                     var info = new FileInfo(tmpPath);
-                    if (!hasAudio || !info.Exists || info.Length < 1024)
+                    Debug.WriteLine($"[Edge] finalize hasAudio={hasAudio} turnEnd={turnEnded} len={(info.Exists ? info.Length : -1)}");
+                    if (!hasAudio || !turnEnded || !info.Exists || info.Length < 1024)
                     {
                         try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
                         return false;
                     }
                     File.Move(tmpPath, filePath, overwrite: true);
                 }
-                catch { try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { } return false; }
+                catch (Exception ex) { Debug.WriteLine($"[Edge] finalize fail: {ex.Message}"); try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { } return false; }
 				return true;
 			}
 			catch (Exception ex)
@@ -506,7 +579,7 @@ namespace LamToanLop1.Services
 		}
 
 		// --- VIETTEL AI TTS (HTTP - FREE TIER, CẦN API KEY) ---
-		private static async Task<bool> DownloadViettelTts(string text, string filePath, CancellationToken token)
+		private static async Task<bool> DownloadViettelTts(string text, string filePath, CancellationToken token, string voiceId = VOICE_VIETTEL_NORTH_FEMALE)
 		{
 			try
 			{
@@ -520,7 +593,7 @@ namespace LamToanLop1.Services
 				// Dùng JsonSerializer để mã hóa đúng tiếng Việt (không UrlEncode trong JSON).
 				var payload = new {
 					text = text,
-					voice = "hn-quynhanh",
+					voice = voiceId,
 					speed = 1.0,
 					tts_return_option = 3,
 					token = apiKey,
@@ -796,17 +869,69 @@ namespace LamToanLop1.Services
             return char.IsUpper(text[0]) && text.Split(' ').Length <= 4;
         }
 
-        private static string MakeMsg(string path, string content)
+        // Sec-MS-GEC v2: token bắt buộc của Edge TTS hiện tại, thiếu sẽ bị server trả 403.
+// Thuật toán đối chiếu từ phân tích của msedge-tts / rany2 edge-tts (đã kiểm chứng tải được giọng Việt).
+        private static string GenerateSecMsGec(string token)
         {
-            return $"X-Timestamp:{DateTime.Now:O}\r\nContent-Type:application/json; charset=utf-8\r\nPath:{path}\r\n\r\n{content}";
+            long ticks = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 11644473600L;
+            long rounded = ticks - (ticks % 300);
+            long windowsTicks = rounded * 10000000L;
+            byte[] message = System.Text.Encoding.UTF8.GetBytes(
+                "Copyright (C) Microsoft Corporation. All rights reserved." + windowsTicks.ToString() + token);
+            byte[] digest = System.Security.Cryptography.SHA256.HashData(message);
+            byte[] checksum = Cs64(message, digest);
+            return Convert.ToHexString(checksum) + "-" + Convert.ToHexString(digest);
         }
 
-        private static int LocateHeaderEnd(byte[] data, int length)
-		{
-			for (int i = 0; i < length - 3; i++)
-				if (data[i] == 13 && data[i + 1] == 10 && data[i + 2] == 13 && data[i + 3] == 10) return i + 4;
-			return -1;
-		}
+        private static byte[] Cs64(byte[] message, byte[] digest)
+        {
+            uint firstKey = BitConverter.ToUInt32(digest, 0) | 1u;
+            uint secondKey = BitConverter.ToUInt32(digest, 4) | 1u;
+            int paddedLen = ((message.Length + 7) / 8) * 8;
+            byte[] padded = new byte[paddedLen];
+            Array.Copy(message, padded, message.Length);
+            uint swapSum = 0, lastSwap = 0, mix = 0, mixSum = 0;
+            unchecked
+            {
+                for (int off = 0; off < paddedLen; off += 8)
+                {
+                    uint firstWord = BitConverter.ToUInt32(padded, off);
+                    uint secondWord = BitConverter.ToUInt32(padded, off + 4);
+                    uint firstSwap = SwapTerm(firstWord, firstKey, 0xEF0569FB, 0x76F50F34, 0xC3EFEA97);
+                    lastSwap = SwapTerm(secondWord, secondKey, 0xC31713DB, 0x1881CE3C, 0x35BD1EC9);
+                    swapSum += firstSwap + lastSwap;
+                    mix = SwapAndMultiply((mix + firstWord) * firstKey, 0xCF98B111, 0x87085B9F, 0x12CEB96D, 0x257E1D83);
+                    mixSum += mix;
+                    mix = SwapAndMultiply((mix + secondWord) * secondKey, 0xA27416F5, 0xD38396FF, 0x7C932B89, 0xBFA49F69);
+                    mixSum += mix;
+                }
+            }
+            byte[] result = new byte[8];
+            BitConverter.GetBytes(lastSwap ^ mix).CopyTo(result, 0);
+            BitConverter.GetBytes(swapSum ^ mixSum).CopyTo(result, 4);
+            return result;
+        }
+
+        private static uint SwapTerm(uint word, uint key, uint swappedWord, uint swappedSum, uint swappedProduct)
+        {
+            unchecked
+            {
+                uint sum = word * key + SwapHalves(word) * swappedWord;
+                uint product = SwapHalves(sum) * swappedSum;
+                return SwapHalves(product) * swappedProduct + product;
+            }
+        }
+
+        private static uint SwapAndMultiply(uint value, params uint[] multipliers)
+        {
+            unchecked
+            {
+                foreach (uint m in multipliers) value = SwapHalves(value) * m;
+                return value;
+            }
+        }
+
+        private static uint SwapHalves(uint v) => (v << 16) | (v >> 16);
 
 
         private async Task PlayFile(string path, CancellationToken token, float volume = 0.6f)
@@ -892,16 +1017,16 @@ namespace LamToanLop1.Services
         }
 
         // ⭐ Phiên bản cache: đổi khi thay đổi giọng/SSML để ép tải lại giọng mới
-        // v9: tách cache theo CHẤT LƯỢNG GIỌNG — cache giọng thật (Edge/Viettel) không bị
-        // lẫn với cache giọng máy (Google Dịch). Đổi version để ép tải lại sạch, tránh
-        // dùng mãi các file giọng robot đã cache từ bản v8.
-        private const string CACHE_VERSION = "v9-natural-voice";
+        // v10: Edge phát 24kHz/96kbps + Sec-MS-GEC v2 (thay 48kHz/192kbps của v9).
+        // Đổi version để ép tải lại toàn bộ giọng bằng format mới, không dùng cache 48kHz cũ.
+// v9: tách cache theo CHẤT LƯỢNG GIỌNG — cache giọng thật (Edge/Viettel) không bị lẫn với cache giọng máy (Google Dịch).
+        private const string CACHE_VERSION = "v12-regional-voices";
 
         // natural=true  → <hash>.mp3    (Edge/Viettel — giọng neural tự nhiên)
         // natural=false → <hash>_fb.mp3 (Google Dịch — chỉ dùng khi các nguồn thật fail)
-        private static string GetCachePath(string text, bool natural = true)
+        private static string GetCachePath(string text, bool natural = true, string voiceKey = "north-female")
 		{
-			var hash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(CACHE_VERSION + "|" + text)));
+			var hash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(CACHE_VERSION + "|" + (natural ? voiceKey : "fallback") + "|" + text)));
 			var cacheDir = FileSystem.CacheDirectory;
 			if (string.IsNullOrEmpty(cacheDir))
 			{
