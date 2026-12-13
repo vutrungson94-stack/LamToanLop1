@@ -52,7 +52,9 @@ namespace LamToanLop1.Services
 
         // Hardcode được chấp nhận (xem AGENTS.md mục 3): token dùng chung cho mọi bản cài,
         // để máy khách chỉ việc dùng sau khi build, không phải nhập/cấu hình gì.
-        private const string VIETTEL_EMBEDDED_KEY = "f4a6505064c70eb599c69b69b977b13a";
+        // Danh sách token Viettel xoay vòng: thêm token mới vào đây khi token cũ hết quota (app tự chuyển token kế tiếp khi gặp 403/429)
+        private static readonly string[] VIETTEL_EMBEDDED_KEYS = { "f4a6505064c70eb599c69b69b977b13a" };
+        private const string PREF_VIETTEL_TOKEN_INDEX = "viettel_token_index";
 
         // Hộp thoại chúc mừng hiển thị "GIỎI QUÁ!" + "Bé làm tốt lắm!" - đọc đúng nội dung hộp thoại
         public const string PRAISE_PHRASE = "Giỏi quá! Bé làm tốt lắm!";
@@ -579,13 +581,19 @@ namespace LamToanLop1.Services
 		}
 
 		// --- VIETTEL AI TTS (HTTP - FREE TIER, CẦN API KEY) ---
-		private static async Task<bool> DownloadViettelTts(string text, string filePath, CancellationToken token, string voiceId = VOICE_VIETTEL_NORTH_FEMALE)
+		private static async Task<bool> DownloadViettelTts(string text, string filePath, CancellationToken token, string voiceId = VOICE_VIETTEL_NORTH_FEMALE, int attempt = 0)
 		{
 			try
 			{
 				string apiKey = "";
+				string[] tokens = VIETTEL_EMBEDDED_KEYS;
+				int tokenIndex = 0;
 				await MainThread.InvokeOnMainThreadAsync(() => {
-					apiKey = Preferences.Get("viettel_ai_api_key", VIETTEL_EMBEDDED_KEY);
+					string customKey = Preferences.Get("viettel_ai_api_key", "");
+					if (!string.IsNullOrWhiteSpace(customKey)) tokens = new[] { customKey };
+					tokenIndex = Preferences.Get(PREF_VIETTEL_TOKEN_INDEX, 0);
+					if (tokenIndex < 0 || tokenIndex >= tokens.Length) tokenIndex = 0;
+					apiKey = tokens[tokenIndex];
 				});
 				if (string.IsNullOrWhiteSpace(apiKey)) return false;
 
@@ -606,6 +614,13 @@ namespace LamToanLop1.Services
 					System.Text.Encoding.UTF8, "application/json");
 
 				var response = await _httpClient.SendAsync(request, token);
+				// Token hết quota/hết hạn (403/429) -> tự chuyển token kế tiếp trong danh sách xoay vòng
+				if (!response.IsSuccessStatusCode && attempt + 1 < tokens.Length && ((int)response.StatusCode == 403 || (int)response.StatusCode == 429))
+				{
+					int nextIndex = (tokenIndex + 1) % tokens.Length;
+					await MainThread.InvokeOnMainThreadAsync(() => Preferences.Set(PREF_VIETTEL_TOKEN_INDEX, nextIndex));
+					return await DownloadViettelTts(text, filePath, token, voiceId, attempt + 1);
+				}
 				if (!response.IsSuccessStatusCode) return false;
 
 				var data = await response.Content.ReadAsByteArrayAsync(token);

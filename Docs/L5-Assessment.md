@@ -23,7 +23,7 @@
 | In-app self-healing | `Services/SelfHealingService.cs` (crash log + crash count + retry), wire trong `MauiProgram.cs`; `AudioManager` fallback silent chống crash thiết bị không có audio | ✅ |
 | Responsive UI / TTS offline pre-cache | `ResponsiveHelper`, `GameData.GetAllSpokenTexts()` + `GoogleTtsService` pre-cache | ✅ |
 | CI L5 gates (mới 2026-11-21) | `.github/workflows/build.yml` job `l5-gates` (6 gate: compile, secret scan, vulnerable packages, SBOM+policy, provenance, compliance) — build/release `needs: l5-gates`; run `44883868636` success, sửa ParserError từ run `44882503659` | ✅ (gap #2 đã đóng) |
-| Chất lượng giọng TTS (mới 2026-11-22) | Fallback Edge neural → Viettel → Google Dịch (dự phòng) → Android; cache tách `<hash>.mp3` / `<hash>_fb.mp3`; `CACHE_VERSION = v9-natural-voice` | ✅ (đã loại giọng robot khỏi cache chính) |
+| Chất lượng giọng TTS (cập nhật 2026-12-13) | Fallback Edge neural 24 kHz/96 kbps (Sec-MS-GEC v2, khóa tuần tự + retry) → Viettel đa giọng miền/giới tính (token xoay vòng) → Google Dịch (dự phòng) → Android; cache tách theo giọng đã chọn + dự phòng; `CACHE_VERSION = v12-regional-voices` | ✅ (đã loại giọng robot khỏi cache chính) |
 
 ## 2. Cái thực sự L5-shaped
 
