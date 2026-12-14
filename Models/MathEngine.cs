@@ -107,16 +107,20 @@ namespace LamToanLop1.Models
                 "Đồng hồ chỉ mấy giờ?"
             ]);
 
-            // 5. Câu hỏi "Có a bạn nhỏ, nếu thêm/bớt b bạn..." — mọi tổ hợp theo giới hạn từng mức
+            // 5. Câu hỏi "Có a bạn nhỏ, nếu thêm/bớt b bạn..." — mọi tổ hợp theo giới hạn từng mức.
+            // Hàng nghìn câu ghép: cộng vào CUỐI danh sách (trước Distinct ở cuối hàm)
+            // vì tải tuần tự cả danh sách này là nút thắt khiến các câu thường dùng
+            // khác chưa được cache trong nhiều phiên.
+            var farmTexts = new List<string>();
             foreach (int limit in new[] { GetFarmMathLimit(1), GetFarmMathLimit(2), GetFarmMathLimit(3) })
             {
                 for (int a = 1; a < limit; a++)
                     for (int b = 1; b <= limit - a; b++)
-                        list.Add($"Có {a} bạn nhỏ, nếu thêm {b} bạn thì có tất cả bao nhiêu bạn?");
+                        farmTexts.Add($"Có {a} bạn nhỏ, nếu thêm {b} bạn thì có tất cả bao nhiêu bạn?");
 
                 for (int a = 2; a <= limit; a++)
                     for (int b = 1; b < a; b++)
-                        list.Add($"Có {a} bạn nhỏ, nếu bớt {b} bạn thì có tất cả bao nhiêu bạn?");
+                        farmTexts.Add($"Có {a} bạn nhỏ, nếu bớt {b} bạn thì có tất cả bao nhiêu bạn?");
             }
 
             // 6. Đồng hồ: "1 giờ" ... "12 giờ", "1 giờ 30" ... "12 giờ 30"
@@ -138,6 +142,9 @@ namespace LamToanLop1.Models
                 list.Add($"Số liền trước của {n} là mấy?");
                 list.Add($"Số liền sau của {n} là mấy?");
             }
+
+            // Câu ghép phép tính vào cuối: preload tải xong các câu thường dùng trước.
+            list.AddRange(farmTexts);
 
             return list.Distinct().ToList();
         }

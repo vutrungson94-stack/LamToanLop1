@@ -205,7 +205,7 @@ namespace LamToanLop1.Services
 
             var list = texts.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
             int completed = 0;
-            using var semaphore = new SemaphoreSlim(1); // 1 luồng preload: giảm churn WebSocket (server hay đóng kết nối khi mở dồn dập), nhường kết nối cho giọng đọc trực tiếp
+            using var semaphore = new SemaphoreSlim(3); // 3 luồng preload: Edge vẫn serialize qua _edgeLock riêng nên WebSocket không bị mở dồn dập; phần Viettel/Google song song giúp preload bớt chậm
 
             var tasks = list.Select(async name =>
             {
@@ -345,7 +345,7 @@ namespace LamToanLop1.Services
                     bool success = false;
                     async Task<bool> TryEdge()
                     {
-                        bool ok = await DownloadEdgeTts(text, cachePath, token, edgeVoice);
+                        bool ok = await DownloadEdgeTts(text, cachePath, token, edgeVoice, maxAttempts: 1);
                         if (ok) usedEdgeTts = true;
                         return ok;
                     }
@@ -428,10 +428,12 @@ namespace LamToanLop1.Services
         };
 
         // Edge hay đóng kết nối đột ngột khi mở nhiều WebSocket liên tục -> thử lại tối đa 3 lần
-        private static async Task<bool> DownloadEdgeTts(string text, string filePath, CancellationToken token, string voiceName = VOICE_EDGE_NORTH_FEMALE)
+        private static async Task<bool> DownloadEdgeTts(string text, string filePath, CancellationToken token, string voiceName = VOICE_EDGE_NORTH_FEMALE, int maxAttempts = 3)
         {
-            // Khóa theo từng lần thử (nhả ra khi backoff) để lượt đọc trực tiếp không bị chờ preload retry dài
-            for (int attempt = 1; attempt <= 3; attempt++)
+            // Khóa theo từng lần thử (nhả ra khi backoff) để lượt đọc trực tiếp không bị chờ preload retry dài.
+            // Lượt đọc trực tiếp truyền maxAttempts=1: chờ tối đa 1 lần Edge rồi chuyển
+            // nguồn dự phòng ngay, tránh im lặng vài giây khi Edge đóng kết nối.
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
             {
                 bool ok;
                 try { await _edgeLock.WaitAsync(token); } catch (OperationCanceledException) { return false; }
@@ -697,6 +699,16 @@ namespace LamToanLop1.Services
                 }
                 catch { }
 
+                // MAUI Locale chỉ lấy được từ GetLocalesAsync (không tự tạo được):
+                // máy không có giọng Việt thì im lặng ở khâu dự phòng này, thay vì
+                // để null rồi máy đọc chữ Việt bằng giọng mặc định nước ngoài
+                // (emulator en-US) — triệu chứng "lúc tiếng này lúc tiếng khác".
+                if (viLocale == null)
+                {
+                    Debug.WriteLine("[TTS] android fallback: may khong co giong tieng Viet — bo qua");
+                    return false;
+                }
+                Debug.WriteLine($"[TTS] android fallback locale={viLocale.Language}-{viLocale.Country}");
                 var options = new Microsoft.Maui.Media.SpeechOptions
                 {
                     Locale = viLocale,
