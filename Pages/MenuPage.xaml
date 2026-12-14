@@ -54,8 +54,8 @@
                             HorizontalOptions="Center" Margin="0,8,0,0" />
         </Grid>
 
-        <Grid x:Name="ModeMenu" IsVisible="False" BackgroundColor="#DDFFFFFF" Padding="20">
-            <VerticalStackLayout Spacing="20" VerticalOptions="Center" HorizontalOptions="Center">
+        <Grid x:Name="ModeMenu" IsVisible="False" BackgroundColor="#DDFFFFFF" Padding="20" RowDefinitions="*, Auto">
+            <VerticalStackLayout Grid.Row="0" Spacing="20" VerticalOptions="Center" HorizontalOptions="Center">
                 <Label 
                     x:Name="lblModeTitle"
                     Text="CHỌN CẤP ĐỘ" 
@@ -69,10 +69,13 @@
                 <Button x:Name="btnNangCao" Text="🚀 NÂNG CAO" Clicked="OnAdvancedModeClicked" BackgroundColor="#9C27B0" Style="{StaticResource MenuButtonStyle}" />
                 <Button x:Name="btnBackToMenu" Text="🔙 QUAY LẠI" Clicked="OnBackToMenuClicked" BackgroundColor="#757575" WidthRequest="150" HeightRequest="50" CornerRadius="25" FontAttributes="Bold" TextColor="White"/>
             </VerticalStackLayout>
+            <!-- Cùng banner menu chính: đáy màn chọn cấp độ, không bao giờ trong màn chơi. -->
+            <admob:BannerAd Grid.Row="1" AdUnitId="ca-app-pub-2958277359338999/8467180664"
+                            HorizontalOptions="Center" Margin="0,16,0,0" />
         </Grid>
 
-        <Grid x:Name="LevelMenu" IsVisible="False" BackgroundColor="#DDFFFFFF" Padding="20">
-            <VerticalStackLayout VerticalOptions="Center" Spacing="20" HorizontalOptions="Center">
+        <Grid x:Name="LevelMenu" IsVisible="False" BackgroundColor="#DDFFFFFF" Padding="20" RowDefinitions="*, Auto">
+            <VerticalStackLayout Grid.Row="0" VerticalOptions="Center" Spacing="20" HorizontalOptions="Center">
                 <Label x:Name="lblLevelTitle" Text="CHỌN ĐỘ KHÓ" TextColor="#333" FontSize="32" FontAttributes="Bold" HorizontalOptions="Center" />
 
                 <Button x:Name="btnDe" Text="⭐ DỄ" Clicked="OnLevelEasyClicked" BackgroundColor="#8BC34A" Style="{StaticResource MenuButtonStyle}" />
@@ -81,6 +84,9 @@
 
                 <Button x:Name="btnBackToMode" Text="🔙 QUAY LẠI" Clicked="OnBackToModeClicked" BackgroundColor="#757575" WidthRequest="150" HeightRequest="50" CornerRadius="25" FontAttributes="Bold" TextColor="White" />
             </VerticalStackLayout>
+            <!-- Cùng banner menu chính: đáy màn chọn độ khó, không bao giờ trong màn chơi. -->
+            <admob:BannerAd Grid.Row="1" AdUnitId="ca-app-pub-2958277359338999/8467180664"
+                            HorizontalOptions="Center" Margin="0,16,0,0" />
         </Grid>
     </Grid>
 </ContentPage>
