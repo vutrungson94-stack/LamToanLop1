@@ -8,10 +8,10 @@
 		android:usesCleartextTraffic="true"
 		android:largeHeap="true"
 		android:hardwareAccelerated="true" >
-		<!-- AdMob App ID (Google TEST id). Thay bằng App ID thật khi chủ shop tạo
-		     app trong AdMob; thiếu meta-data này SDK sẽ crash lúc khởi động. -->
+		<!-- AdMob App ID thật của SonVuDev (app Bé làm toán lớp 1). Thiếu
+		     meta-data này SDK sẽ crash lúc khởi động. -->
 		<meta-data android:name="com.google.android.gms.ads.APPLICATION_ID"
-			android:value="ca-app-pub-3940256099942544~3347511713" />
+			android:value="ca-app-pub-2958277359338999~6559377638" />
 	</application>
 	<uses-permission android:name="android.permission.INTERNET" />
 	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

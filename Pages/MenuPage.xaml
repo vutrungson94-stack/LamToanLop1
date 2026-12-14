@@ -48,9 +48,9 @@
             </VerticalStackLayout>
 
             <!-- Banner AdMob duy nhất: đáy menu chính, không bao giờ trong màn chơi.
-                 ID test của Google (AdConfig.UseTestAdUnitIds=true) cho tới khi
-                 chủ shop có ad unit thật. TFCD/TFUA/rating G cấu hình ở MauiProgram. -->
-            <admob:BannerAd Grid.Row="2" AdUnitId="ca-app-pub-3940256099942544/6300978111"
+                 Ad unit thật "Menu banner" của SonVuDev. TFCD/TFUA/rating G cấu
+                 hình ở MauiProgram. -->
+            <admob:BannerAd Grid.Row="2" AdUnitId="ca-app-pub-2958277359338999/8467180664"
                             HorizontalOptions="Center" Margin="0,8,0,0" />
         </Grid>
 
