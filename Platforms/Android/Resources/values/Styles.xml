@@ -12,6 +12,10 @@
     <item name="colorPrimary">@color/colorPrimary</item>
     <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
     <item name="colorAccent">@color/colorAccent</item>
+    <!-- MainActivity dung theme nay (khong phai Maui.SplashTheme) nen thuoc tinh
+         splash cua Android 12+ phai dat o day de co tac dung -->
+    <item name="android:windowSplashScreenBackground">#E3F2FD</item>
+    <item name="android:windowSplashScreenAnimatedIcon">@mipmap/icon_lam_toan_lop_1</item>
     
     <!-- Thuộc tính bổ sung cho MAUI -->
     <item name="android:statusBarColor">@color/colorPrimaryDark</item>
@@ -21,6 +25,11 @@
   <!-- ✅ Theme cho Splash Screen - cũng phải kế thừa MaterialComponents -->
   <style name="Maui.SplashTheme" parent="Theme.MaterialComponents.Light.NoActionBar">
     <item name="android:windowBackground">@drawable/maui_splash</item>
+    <!-- Android 12+ SplashScreen API: mau trang sau he thong lay tu thuoc tinh
+         nay (khong phai tu drawable maui_splash) — dat trung mau nen MenuPage
+         de chuyen tiep lien mach, thay vi trang trang mac dinh. -->
+    <item name="android:windowSplashScreenBackground">#E3F2FD</item>
+    <item name="android:windowSplashScreenAnimatedIcon">@mipmap/icon_lam_toan_lop_1</item>
     <item name="android:windowNoTitle">true</item>
     <item name="android:windowActionBar">false</item>
   </style>

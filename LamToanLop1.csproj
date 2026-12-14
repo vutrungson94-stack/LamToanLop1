@@ -54,12 +54,15 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<MauiIcon 
-			Include="Resources\AppIcon\icon_lam_toan_lop_1.png" 
-			ForegroundScale="0.65" 
+		<MauiIcon
+			Include="Resources\AppIcon\icon_lam_toan_lop_1.png"
+			ForegroundScale="0.65"
 			Color="#FFFFFF"
 			Resize="false"
 			Condition="$(TargetFramework.Contains('-android'))" />
+		<!-- Splash hệ thống (trước khi MAUI hiện SplashPage): nền xanh nhạt khớp
+		     nền MenuPage (#E3F2FD) thay vì trắng mặc định của SDK sinh tự động. -->
+		<MauiSplashScreen Include="Resources\AppIcon\icon_lam_toan_lop_1.png" Color="#E3F2FD" BaseSize="128,128" />
 		<MauiImage Include="Resources\Images\*" />
 		<MauiFont Include="Resources\Fonts\*" />
 		<MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
