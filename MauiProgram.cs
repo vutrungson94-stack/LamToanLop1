@@ -21,9 +21,14 @@ public static class MauiProgram
         var builder = MauiApp.CreateBuilder();
         // AdMob cho app hướng tới trẻ em: bắt buộc TFCD=True, TFUA=True và
         // max rating G (Google Families policy). Ad unit thật đã có trong
-        // MenuPage.xaml/AndroidManifest; khi phát triển tiếp trên máy khác có
-        // thể bật lại AdConfig.UseTestAdUnitIds = true để dùng ID test.
+        // MenuPage.xaml/AndroidManifest. Bản Debug (kể cả emulator) dùng ad
+        // unit test để luôn thấy banner khi kiểm tra (logcat 14/12: ad unit
+        // thật trả NO_FILL trên emulator); bản Release giữ nguyên unit thật.
+#if DEBUG
+        AdConfig.UseTestAdUnitIds = true;
+#else
         AdConfig.UseTestAdUnitIds = false;
+#endif
         builder
             .UseMauiApp<App>()
             .UseAdMob(
