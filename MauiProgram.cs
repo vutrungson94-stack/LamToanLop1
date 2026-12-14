@@ -1,6 +1,8 @@
 ﻿using LamToanLop1.Services;
 using LamToanLop1.ViewModels;
 using LamToanLop1.Pages;
+using Plugin.AdMob;
+using Plugin.AdMob.Configuration;
 using Plugin.Maui.Audio;
 using System.Diagnostics;
 
@@ -17,8 +19,16 @@ public static class MauiProgram
             Debug.WriteLine($"[TASK ERROR] {e.Exception}");
 
         var builder = MauiApp.CreateBuilder();
+        // AdMob cho app hướng tới trẻ em: bắt buộc TFCD=True, TFUA=True và
+        // max rating G (Google Families policy). Chưa có ad unit thật của chủ
+        // shop nên dùng ID test của Google; đổi khi AdMob duyệt.
+        AdConfig.UseTestAdUnitIds = true;
         builder
             .UseMauiApp<App>()
+            .UseAdMob(
+                tagForChildDirectedTreatment: TagForChildDirectedTreatment.True,
+                tagForUnderAgeOfConsent: TagForUnderAgeOfConsent.True,
+                maxAdContentRating: MaxAdContentRating.G)
             .ConfigureFonts(fonts =>
             {
                 // ✅ Thêm font khi build (Resources/Fonts luôn có sẵn)

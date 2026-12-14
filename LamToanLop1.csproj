@@ -28,7 +28,8 @@
 	</PropertyGroup>
 
 	<PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
-		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">21.0</SupportedOSPlatformVersion>
+		<!-- 23 (Android 6) là mức tối thiểu của Google Mobile Ads SDK; 21 không build được khi có AdMob. -->
+		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">23.0</SupportedOSPlatformVersion>
 		<TargetAndroidVersion>34</TargetAndroidVersion>
 		<RuntimeIdentifiers>android-arm64;android-x64;android-x86;android-arm</RuntimeIdentifiers>
 	</PropertyGroup>
@@ -65,7 +66,11 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Microsoft.Maui.Controls" Version="10.0.0" />
+		<!-- Pin to the installed maui-android workload (10.0.110): one version per
+		     package, so the app and the workload cannot drift apart. -->
+		<PackageReference Include="Microsoft.Maui.Controls" Version="10.0.110" />
+		<!-- AdMob (Android/iOS). 10.0.90 is the newest line that accepts MAUI 10.0.110. -->
+		<PackageReference Include="Plugin.AdMob" Version="10.0.90" />
 		<PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
 		<PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
 		<PackageReference Include="Plugin.Maui.Audio" Version="4.0.0" />
